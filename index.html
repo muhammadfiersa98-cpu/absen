@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Absensi Pengajian 2026</title>
+<style>
+:root { color-scheme: light dark; --bg:#f3f6f4; --fg:#14241c; --ok:#157a46; --no:#b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#101a15; --fg:#e6f0ea; --ok:#5ed39a; --no:#ff9a90; } }
+body { font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg); max-width:480px; margin:auto; padding:16px; }
+h1 { font-size:1.4rem; }
+input, button { box-sizing:border-box; width:100%; font:inherit; padding:12px; margin-bottom:8px; border-radius:6px; border:1px solid var(--fg); }
+button { background:var(--fg); color:var(--bg); }
+#status { font-size:1.2rem; font-weight:600; overflow-wrap:anywhere; }
+</style>
+</head>
+<body>
+<h1>Absensi Pengajian 2026</h1>
+<input id="url" placeholder="URL Web App (akhiran /exec)">
+<input id="pin" type="password" placeholder="PIN">
+<input id="petugas" placeholder="Nama petugas">
+<button id="mulai">Mulai scan</button>
+<p id="status" role="status"></p>
+<div id="kamera"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const el = id => document.getElementById(id);
+const isian = ['url', 'pin', 'petugas'];
+isian.forEach(k => el(k).value = localStorage.getItem(k) || '');
+let terakhir = '', waktu = 0, sibuk = false;
+
+function tampil(teks, warna) {
+  el('status').textContent = teks;
+  el('status').style.color = warna ? `var(--${warna})` : '';
+}
+
+async function kirim(kode) {
+  // Cegah kode yang sama terkirim berulang saat masih di depan kamera
+  if (sibuk || (kode === terakhir && Date.now() - waktu < 5000)) return;
+  sibuk = true;
+  tampil('Mengirim ' + kode + '…');
+  try {
+    const res = await fetch(el('url').value.trim(), {
+      method: 'POST',
+      body: JSON.stringify({ kode, pin: el('pin').value, petugas: el('petugas').value })
+    });
+    const hasil = await res.json();
+    if (!hasil.ok) throw new Error(hasil.pesan);
+    terakhir = kode; waktu = Date.now();
+    tampil(hasil.pesan, hasil.baru ? 'ok' : 'no');
+    if (navigator.vibrate) navigator.vibrate(150);
+  } catch (err) {
+    tampil('Gagal menyimpan, scan ulang. ' + err.message, 'no');
+  }
+  sibuk = false;
+}
+
+el('mulai').onclick = async () => {
+  isian.forEach(k => localStorage.setItem(k, el(k).value));
+  el('mulai').disabled = true;
+  try {
+    await new Html5Qrcode('kamera').start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 260, height: 180 } },
+      kirim
+    );
+    tampil('Arahkan kamera ke QR atau barcode');
+  } catch (err) {
+    el('mulai').disabled = false;
+    tampil('Kamera tidak bisa dibuka. Izinkan akses kamera di browser. ' + err, 'no');
+  }
+};
+</script>
+</body>
+</html>
