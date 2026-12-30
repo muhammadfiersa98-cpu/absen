@@ -9,19 +9,53 @@
 @media (prefers-color-scheme: dark) { :root { --bg:#101a15; --fg:#e6f0ea; --ok:#5ed39a; --no:#ff9a90; } }
 body { font-family: system-ui, sans-serif; background:var(--bg); color:var(--fg); max-width:480px; margin:auto; padding:16px; }
 h1 { font-size:1.4rem; }
-input, button { box-sizing:border-box; width:100%; font:inherit; padding:12px; margin-bottom:8px; border-radius:6px; border:1px solid var(--fg); }
+input, select, button { box-sizing:border-box; width:100%; font:inherit; padding:12px; margin-bottom:8px; border-radius:6px; border:1px solid var(--fg); }
 button { background:var(--fg); color:var(--bg); }
-#status { font-size:1.2rem; font-weight:600; overflow-wrap:anywhere; }
+.pesan:empty { display:none; }
+h2 { font-size:1.15rem; margin:0 0 12px; }
+section { border-top:1px solid var(--fg); padding-top:16px; margin-top:16px; }
+label { display:block; margin-bottom:4px; }
+summary { padding:12px 0; cursor:pointer; }
+button:disabled { opacity:.6; }
+.pesan { font-size:1.2rem; font-weight:600; overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
 <h1>Absensi Pengajian 2026</h1>
-<input id="url" placeholder="URL Web App (akhiran /exec)">
-<input id="pin" type="password" placeholder="PIN">
-<input id="petugas" placeholder="Nama petugas">
-<button id="mulai">Mulai scan</button>
-<p id="status" role="status"></p>
-<div id="kamera"></div>
+<details id="pengaturan">
+  <summary>Pengaturan petugas</summary>
+  <label for="url">URL Web App (akhiran /exec)</label>
+  <input id="url">
+  <label for="pin">PIN</label>
+  <input id="pin" type="password">
+  <label for="petugas">Nama petugas</label>
+  <input id="petugas">
+</details>
+
+<section>
+  <h2>Scan QR atau barcode</h2>
+  <button id="mulai">Mulai scan</button>
+  <p id="status" class="pesan" role="status"></p>
+  <div id="kamera"></div>
+</section>
+
+<section>
+  <h2>Input manual</h2>
+  <form id="formManual">
+    <label for="nama">Nama</label>
+    <input id="nama" required maxlength="100" autocomplete="off">
+    <label for="kelompok">Kelompok</label>
+    <input id="kelompok" maxlength="100" autocomplete="off">
+    <label for="keterangan">Keterangan</label>
+    <select id="keterangan">
+      <option>Hadir</option>
+      <option>Izin</option>
+      <option>Sakit</option>
+    </select>
+    <button id="simpan">Simpan</button>
+  </form>
+  <p id="statusManual" class="pesan" role="status"></p>
+</section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
@@ -30,9 +64,30 @@ const isian = ['url', 'pin', 'petugas'];
 isian.forEach(k => el(k).value = localStorage.getItem(k) || '');
 let terakhir = '', waktu = 0, sibuk = false;
 
-function tampil(teks, warna) {
-  el('status').textContent = teks;
-  el('status').style.color = warna ? `var(--${warna})` : '';
+el('pengaturan').open = isian.some(k => !el(k).value);
+
+function tampil(teks, warna, id = 'status') {
+  el(id).textContent = teks;
+  el(id).style.color = warna ? `var(--${warna})` : '';
+}
+
+// Simpan pengaturan; kembalikan false kalau URL atau PIN belum diisi
+function siap(id) {
+  isian.forEach(k => localStorage.setItem(k, el(k).value));
+  if (el('url').value.trim() && el('pin').value) return true;
+  el('pengaturan').open = true;
+  tampil('Isi URL Web App dan PIN di Pengaturan petugas dulu.', 'no', id);
+  return false;
+}
+
+async function post(data) {
+  const res = await fetch(el('url').value.trim(), {
+    method: 'POST',
+    body: JSON.stringify({ ...data, pin: el('pin').value, petugas: el('petugas').value })
+  });
+  const hasil = await res.json();
+  if (!hasil.ok) throw new Error(hasil.pesan);
+  return hasil;
 }
 
 async function kirim(kode) {
@@ -41,12 +96,7 @@ async function kirim(kode) {
   sibuk = true;
   tampil('Mengirim ' + kode + '…');
   try {
-    const res = await fetch(el('url').value.trim(), {
-      method: 'POST',
-      body: JSON.stringify({ kode, pin: el('pin').value, petugas: el('petugas').value })
-    });
-    const hasil = await res.json();
-    if (!hasil.ok) throw new Error(hasil.pesan);
+    const hasil = await post({ kode });
     terakhir = kode; waktu = Date.now();
     tampil(hasil.pesan, hasil.baru ? 'ok' : 'no');
     if (navigator.vibrate) navigator.vibrate(150);
@@ -57,7 +107,7 @@ async function kirim(kode) {
 }
 
 el('mulai').onclick = async () => {
-  isian.forEach(k => localStorage.setItem(k, el(k).value));
+  if (!siap('status')) return;
   el('mulai').disabled = true;
   try {
     await new Html5Qrcode('kamera').start(
@@ -70,6 +120,33 @@ el('mulai').onclick = async () => {
     el('mulai').disabled = false;
     tampil('Kamera tidak bisa dibuka. Izinkan akses kamera di browser. ' + err, 'no');
   }
+};
+
+el('formManual').onsubmit = async e => {
+  e.preventDefault();
+  const pesan = (teks, warna) => tampil(teks, warna, 'statusManual');
+  const nama = el('nama').value.trim();
+  if (!nama) return pesan('Nama belum diisi.', 'no');
+  if (!siap('statusManual')) return;
+  el('simpan').disabled = true;
+  pesan('Menyimpan ' + nama + '…');
+  try {
+    const hasil = await post({
+      aksi: 'manual', nama,
+      kelompok: el('kelompok').value.trim(),
+      keterangan: el('keterangan').value
+    });
+    // Apps Script versi lama tidak mengenal input manual
+    if (hasil.aksi !== 'manual') throw new Error('Apps Script belum diperbarui untuk input manual.');
+    pesan(hasil.pesan, hasil.baru ? 'ok' : 'no');
+    // Kelompok dibiarkan supaya cepat mengisi peserta berikutnya
+    el('nama').value = '';
+    el('keterangan').value = 'Hadir';
+    el('nama').focus();
+  } catch (err) {
+    pesan('Gagal menyimpan. ' + err.message, 'no');
+  }
+  el('simpan').disabled = false;
 };
 </script>
 </body>
